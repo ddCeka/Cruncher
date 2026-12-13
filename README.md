@@ -28,7 +28,7 @@ Based on [Cruncher by bas][Cruncher]; a Linux/Termux port tuned for mobile ARM p
 * `parallel` (GNU Parallel for multi-core batch processing)
 * `python3` (used by [`tools/godot-repack-helper.py`][godot-helper] for Godot `.ctex`/`.stex` and `.oggstr`/`.oggvorbisstr` re-encoding, Ren'Py WebP RIFF repair, [`rpatool`][rpatool], and [`unrpa`][unrpa])
 * `pckt` (built from [`tools/pckt`][pckt] submodule for Godot `.pck` and embedded executable extraction/repacking)
-* `rgssdecrypter` (built from [`tools/rgss-cli`][RgssDecryptor script] C11 tool for native `.rgssad`/`.rgss2a`/`.rgss3a` extraction and repacking without Mono)
+* `rgssdecrypter` (built from [`tools/rgss-cli`][RgssDecryptor C] C11 tool for native `.rgssad`/`.rgss2a`/`.rgss3a` extraction and repacking without Mono)
 * `mono` / `nodejs` (only required if using legacy C# `RgssDecrypter.exe` or [`soldata-decryptor`][decryptor])
 
 **Termux Install (Prebuilt `.deb` from Releases):**
@@ -133,7 +133,7 @@ You can pass configuration either as **CLI flags** (`./cruncher -m RPGM -a -q 80
 
 ### Usage (tl;dr)
 
-1. Install via the prebuilt Termux `.deb` release (`pkg install ./cruncher_*_all.deb`), or install required packages manually (`bash`, `ffmpeg`, `imagemagick`, plus `parallel`, `python3`, [`pckt`][pckt], and [`rgssdecrypter`][RgssDecryptor script]) and copy `cruncher` to `/usr/bin/` (or `$PREFIX/bin/` on Termux) with `chmod +x`.
+1. Install via the prebuilt Termux `.deb` release (`pkg install ./cruncher_*_all.deb`), or install required packages manually (`bash`, `ffmpeg`, `imagemagick`, plus `parallel`, `python3`, [`pckt`][pckt], and [`rgssdecrypter`][RgssDecryptor C]) and copy `cruncher` to `/usr/bin/` (or `$PREFIX/bin/` on Termux) with `chmod +x`.
 2. Navigate to your game directory and run:
    ```bash
    cruncher
@@ -179,7 +179,7 @@ Cruncher supports full **unpack -> compress -> repack** workflows for `.rgssad`,
 2. Select **`x`** (**Extract `*.rgss*`**) from the menu (legacy shortcut `r` also still works).
    * Cruncher records the original archive filename (`.rgss_archive_name`) and top-level asset folders (`.rgss_manifest`), extracts the archive with `-p` (creating `Game.rxproj`/`rvproj`/`rvproj2`), and removes the original archive.
 3. Select **`5`** (**All Media**) to compress images (JPEG/PNG) and videos (OGV) across the extracted folders.
-4. *(Optional — requires native C11 `rgssdecrypter`)* Select **`c`** (**Repack `*.rgss*`**) from the menu.
+4. *(Optional, [requires native C11 `rgssdecrypter`][RgssDecryptor C])* Select **`c`** (**Repack `*.rgss*`**) from the menu.
    * Cruncher moves only the extracted asset folders (`Data`, `Graphics`, `Audio`, etc.) into a same-filesystem staging directory (`O(1)` rename, leaving `Game.exe`, `Game.ini`, and `System/` untouched), repacks them back into the original archive name (`Game.rgss3a` / `Game.rgss2a` / `Game.rgssad`), and cleans up the loose extracted files and temporary project markers.
 
 To run `rgssdecrypter` manually via terminal in the game folder:
@@ -261,9 +261,10 @@ Otherwise:
 [rpatool]: tools/rpatool
 [unrpa]: tools/unrpa
 [MvDecryptor]: tools/mvdecryptor
-[RgssDecryptor script]: tools/rgss-cli
+[RgssDecryptor script]: tools/rgssdecryptor
 [WebP method]: https://manpages.debian.org/testing/webp/cwebp.1.en.html#m
 [RgssDecryptor]: tools/RgssDecrypter.exe
+[RgssDecryptor C]: tools/rgss-cli
 [RgssDecryptor build]: tools/RgssDecrypter.md
 [RgssDecryptor windows]: https://github.com/usagirei/RGSS-Decryptor/releases
 [Alternative tool Rpgm MV MZ]: https://github.com/ddCeka/decvz
