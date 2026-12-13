@@ -49,6 +49,23 @@ function fit60-path {
     fi
 }
 
+function run-with-spinner {
+    local msg="$1"
+    shift
+    "$@" &
+    local pid=$!
+    local spin='|/-\'
+    local i=0
+    while kill -0 "$pid" 2>/dev/null; do
+        printf "\r  [%c] %s" "${spin:i++%4:1}" "$msg" >&2
+        sleep 0.12
+    done
+    wait "$pid"
+    local rc=$?
+    printf "\r  [%s] %s\n" "$([ $rc -eq 0 ] && echo "OK" || echo "!!")" "$msg" >&2
+    return $rc
+}
+
 function show-opacity {
     local i threshold label OP="$1"
     (( OP > 65535 )) && OP=65535
@@ -630,12 +647,20 @@ function rgss-unpack {
                     path = $3
                     gsub(/^[[:space:]]+|[[:space:]]+$/, "", path)
                     gsub(/\\/, "/", path)
-                    if (path != "" && path !~ /^\.\./) print path
+                    sub(/\/.*/, "", path)
+                    if (path != "" && path !~ /^\.\./ && !seen[path]++) print path
                 }
             ' > "$MANIFEST.tmp"
         fi
 
-        if "$RGSSDECRYPTOR" -p "$FILE"; then
+        local ok=false
+        if $ERRORSONLY; then
+            run-with-spinner "Extracting $ARCHIVE_NAME (please wait)..." "$RGSSDECRYPTOR" -s -p "$FILE" && ok=true
+        else
+            "$RGSSDECRYPTOR" -p "$FILE" && ok=true
+        fi
+
+        if $ok; then
             if $RGSS_CAN_PACK; then
                 printf '%s\n' "$ARCHIVE_NAME" > "$META_FILE"
                 [ -s "$MANIFEST.tmp" ] && mv -f -- "$MANIFEST.tmp" "$MANIFEST" || rm -f -- "$MANIFEST.tmp"
@@ -669,32 +694,37 @@ function rgss-repack {
         ARCHIVE_NAME="Game.rgss3a"
     fi
 
-    local STAGE_DIR
-    STAGE_DIR="$(mktemp -d -p "$TMP_ROOT" "rgss-stage.XXXXXX")"
-    local -a STAGED_REL=()
+    local STAGE_DIR="$GAMEDIR/.rgss_stage.$$"
+    rm -rf -- "$STAGE_DIR"
+    mkdir -p -- "$STAGE_DIR"
 
+    local -a CANDIDATES=()
     if [ -s "$MANIFEST" ]; then
-        local rel
-        while IFS= read -r rel; do
-            [ -z "$rel" ] && continue
-            if [ -f "$GAMEDIR/$rel" ]; then
-                mkdir -p -- "$STAGE_DIR/$(dirname "$rel")"
-                ln -f -- "$GAMEDIR/$rel" "$STAGE_DIR/$rel" 2>/dev/null || cp -p -- "$GAMEDIR/$rel" "$STAGE_DIR/$rel"
-                STAGED_REL+=( "$rel" )
-            fi
+        local entry
+        while IFS= read -r entry; do
+            [ -z "$entry" ] && continue
+            entry="${entry%%/*}"
+            CANDIDATES+=( "$entry" )
         done < "$MANIFEST"
     else
-        local d
-        for d in Data Graphics Audio Movies Fonts; do
-            if [ -d "$GAMEDIR/$d" ]; then
-                cp -rp -- "$GAMEDIR/$d" "$STAGE_DIR/$d"
-                STAGED_REL+=( "$d" )
-            fi
-        done
+        CANDIDATES=( Data Graphics Audio Movies Fonts )
     fi
 
+    local -a MOVED_ITEMS=()
+    declare -A SEEN_TOP=()
+    local item
+    for item in "${CANDIDATES[@]}"; do
+        [ -z "$item" ] && continue
+        [[ -n "${SEEN_TOP[$item]}" ]] && continue
+        SEEN_TOP[$item]=1
+        if [ -e "$GAMEDIR/$item" ]; then
+            mv -- "$GAMEDIR/$item" "$STAGE_DIR/$item"
+            MOVED_ITEMS+=( "$item" )
+        fi
+    done
+
     local MSG
-    if (( ${#STAGED_REL[@]} == 0 )); then
+    if (( ${#MOVED_ITEMS[@]} == 0 )); then
         rm -rf -- "$STAGE_DIR"
         MSG="No unpacked RGSS assets found to repack. Press Enter..."
     else
@@ -703,23 +733,25 @@ function rgss-repack {
         local OUT_ARCHIVE="$GAMEDIR/$ARCHIVE_NAME"
         rm -f -- "$TMP_ARCHIVE"
 
-        if "$RGSSDECRYPTOR" --pack "$STAGE_DIR" "$TMP_ARCHIVE"; then
+        local pack_ok=false
+        if $ERRORSONLY; then
+            run-with-spinner "Repacking $ARCHIVE_NAME (please wait)..." "$RGSSDECRYPTOR" -s --pack "$STAGE_DIR" "$TMP_ARCHIVE" && pack_ok=true
+        else
+            "$RGSSDECRYPTOR" --pack "$STAGE_DIR" "$TMP_ARCHIVE" && pack_ok=true
+        fi
+
+        if $pack_ok; then
             mv -f -- "$TMP_ARCHIVE" "$OUT_ARCHIVE"
-            local item
-            for item in "${STAGED_REL[@]}"; do
-                rm -rf -- "$GAMEDIR/$item"
-            done
-            local d
-            for d in Data Graphics Audio Movies Fonts; do
-                [ -d "$GAMEDIR/$d" ] && find "$GAMEDIR/$d" -depth -type d -empty -delete 2>/dev/null || true
-            done
+            run-with-spinner "Cleaning up unpacked files..." rm -rf -- "$STAGE_DIR"
             rm -f -- "$MANIFEST" "$META_FILE" "$GAMEDIR/Game.rxproj" "$GAMEDIR/Game.rvproj" "$GAMEDIR/Game.rvproj2"
             MSG="Repacked '$ARCHIVE_NAME' and cleaned unpacked assets. Press Enter..."
         else
-            rm -f -- "$TMP_ARCHIVE"
-            MSG="Failed repacking '$ARCHIVE_NAME'. Press Enter..."
+            for item in "${MOVED_ITEMS[@]}"; do
+                [ -e "$STAGE_DIR/$item" ] && mv -- "$STAGE_DIR/$item" "$GAMEDIR/$item"
+            done
+            rm -rf -- "$TMP_ARCHIVE" "$STAGE_DIR"
+            MSG="Failed repacking '$ARCHIVE_NAME' (original files restored). Press Enter..."
         fi
-        rm -rf -- "$STAGE_DIR"
     fi
     read -r -p "$MSG"
 }
