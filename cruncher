@@ -223,7 +223,7 @@ function parse-args {
     : "${RPATOOL:=$(command -v rpatool 2>/dev/null || command -v rpatool.py 2>/dev/null)}"
     : "${UNRPA:=$(command -v unrpa 2>/dev/null || command -v unrpa.py 2>/dev/null)}"
     : "${MVDECRYPTOR:=$(command -v mvdecryptor 2>/dev/null)}"
-    : "${RGSSDECRYPTOR:=$(command -v rgssdecryptor 2>/dev/null)}"
+    : "${RGSSDECRYPTOR:=$(command -v rgssdecrypter 2>/dev/null || command -v rgssdecryptor 2>/dev/null)}"
 
     [ "$ERRORSONLY" = true ] || ERRORSONLY=false
     local _LOGLEVEL
@@ -363,6 +363,10 @@ function init {
     [[ ! -x "$UNRPA" || -d "$UNRPA" ]] && UNRPA=""
     [[ ! -x "$MVDECRYPTOR" || -d "$MVDECRYPTOR" ]] && MVDECRYPTOR=""
     [[ ! -x "$RGSSDECRYPTOR" || -d "$RGSSDECRYPTOR" ]] && RGSSDECRYPTOR=""
+    RGSS_CAN_PACK=false
+    if [ -n "$RGSSDECRYPTOR" ] && "$RGSSDECRYPTOR" --help 2>&1 | grep -q -- '--pack'; then
+        RGSS_CAN_PACK=true
+    fi
     [[ "$PARALLEL_" = '-' || ! -x "$PARALLEL_" || -d "$PARALLEL_" ]] && PARALLEL_=""
     [ -n "$PARALLEL_" ] || VPARALLEL=false
 
@@ -396,9 +400,15 @@ END
 END
     fi
     if [ "$MODE" = Ace ] && [ -n "$RGSSDECRYPTOR" ]; then
-        cat <<END
-  r) Extract *.rgss* archive (irreversible)
+        if $RGSS_CAN_PACK; then
+            cat <<END
+  x) Extract *.rgss*      c) Repack *.rgss*
 END
+        else
+            cat <<END
+  x) Extract *.rgss* archive (irreversible)
+END
+        fi
     fi
     if [ "$MODE" = Godot ] && [ -n "$PCKT" ]; then
         cat <<END
@@ -436,10 +446,12 @@ END
             [ "$MODE" = RenPy ] && [ -n "$RPATOOL" ] && rpa unpack
             [ "$MODE" = RenPy ] && [ -z "$RPATOOL" ] && [ -n "$UNRPA" ] && rpa unpack
             [ "$MODE" = Godot ] && [ -n "$PCKT" ] && godot-pck unpack
+            [ "$MODE" = Ace ] && [ -n "$RGSSDECRYPTOR" ] && rgss-unpack
             ;;
         c)
             [ "$MODE" = RenPy ] && [ -n "$RPATOOL" ] && rpa repack
             [ "$MODE" = Godot ] && [ -n "$PCKT" ] && godot-pck repack
+            [ "$MODE" = Ace ] && $RGSS_CAN_PACK && rgss-repack
             ;;
         d) [ "$MODE" = RPGM ] && [ -n "$MVDECRYPTOR" ] && mv-decrypt ;;
         D) [ "$MODE" = RPGM ] && [ -n "$MVDECRYPTOR" ] && mv-decrypt detect ;;
@@ -607,9 +619,107 @@ function rgss-unpack {
     if [ ! -f "$FILE" ]; then
         MSG="No .rgss3a / .rgss2a / .rgssad archive found. Press Enter..."
     else
-        "$RGSSDECRYPTOR" --proj "$FILE" && rm --verbose --interactive=never "$FILE" \
-            && MSG="Unpacked '$(basename "$FILE")'. Press Enter..." \
-            || MSG="Failed unpacking '$(basename "$FILE")'. Press Enter..."
+        local ARCHIVE_NAME
+        ARCHIVE_NAME="$(basename "$FILE")"
+        local MANIFEST="$GAMEDIR/.rgss_manifest"
+        local META_FILE="$GAMEDIR/.rgss_archive_name"
+
+        if $RGSS_CAN_PACK; then
+            COLUMNS=4096 "$RGSSDECRYPTOR" -i "$FILE" | awk -F'|' '
+                NF >= 5 && $1 ~ /^[[:space:]]*[0-9]+[[:space:]]*$/ {
+                    path = $3
+                    gsub(/^[[:space:]]+|[[:space:]]+$/, "", path)
+                    gsub(/\\/, "/", path)
+                    if (path != "" && path !~ /^\.\./) print path
+                }
+            ' > "$MANIFEST.tmp"
+        fi
+
+        if "$RGSSDECRYPTOR" -p "$FILE"; then
+            if $RGSS_CAN_PACK; then
+                printf '%s\n' "$ARCHIVE_NAME" > "$META_FILE"
+                [ -s "$MANIFEST.tmp" ] && mv -f -- "$MANIFEST.tmp" "$MANIFEST" || rm -f -- "$MANIFEST.tmp"
+            else
+                rm -f -- "$MANIFEST.tmp"
+            fi
+            rm --verbose --interactive=never "$FILE"
+            MSG="Unpacked '$ARCHIVE_NAME'. Press Enter..."
+        else
+            rm -f -- "$MANIFEST.tmp"
+            MSG="Failed unpacking '$ARCHIVE_NAME'. Press Enter..."
+        fi
+    fi
+    read -r -p "$MSG"
+}
+
+function rgss-repack {
+    local META_FILE="$GAMEDIR/.rgss_archive_name"
+    local MANIFEST="$GAMEDIR/.rgss_manifest"
+    local ARCHIVE_NAME=""
+
+    if [ -f "$META_FILE" ]; then
+        IFS= read -r ARCHIVE_NAME < "$META_FILE"
+    elif [ -f "$GAMEDIR/Game.rvproj2" ]; then
+        ARCHIVE_NAME="Game.rgss3a"
+    elif [ -f "$GAMEDIR/Game.rvproj" ]; then
+        ARCHIVE_NAME="Game.rgss2a"
+    elif [ -f "$GAMEDIR/Game.rxproj" ]; then
+        ARCHIVE_NAME="Game.rgssad"
+    else
+        ARCHIVE_NAME="Game.rgss3a"
+    fi
+
+    local STAGE_DIR
+    STAGE_DIR="$(mktemp -d -p "$TMP_ROOT" "rgss-stage.XXXXXX")"
+    local -a STAGED_REL=()
+
+    if [ -s "$MANIFEST" ]; then
+        local rel
+        while IFS= read -r rel; do
+            [ -z "$rel" ] && continue
+            if [ -f "$GAMEDIR/$rel" ]; then
+                mkdir -p -- "$STAGE_DIR/$(dirname "$rel")"
+                ln -f -- "$GAMEDIR/$rel" "$STAGE_DIR/$rel" 2>/dev/null || cp -p -- "$GAMEDIR/$rel" "$STAGE_DIR/$rel"
+                STAGED_REL+=( "$rel" )
+            fi
+        done < "$MANIFEST"
+    else
+        local d
+        for d in Data Graphics Audio Movies Fonts; do
+            if [ -d "$GAMEDIR/$d" ]; then
+                cp -rp -- "$GAMEDIR/$d" "$STAGE_DIR/$d"
+                STAGED_REL+=( "$d" )
+            fi
+        done
+    fi
+
+    local MSG
+    if (( ${#STAGED_REL[@]} == 0 )); then
+        rm -rf -- "$STAGE_DIR"
+        MSG="No unpacked RGSS assets found to repack. Press Enter..."
+    else
+        local EXT="${ARCHIVE_NAME##*.}"
+        local TMP_ARCHIVE="$GAMEDIR/.repack_tmp.$EXT"
+        local OUT_ARCHIVE="$GAMEDIR/$ARCHIVE_NAME"
+        rm -f -- "$TMP_ARCHIVE"
+
+        if "$RGSSDECRYPTOR" --pack "$STAGE_DIR" "$TMP_ARCHIVE"; then
+            mv -f -- "$TMP_ARCHIVE" "$OUT_ARCHIVE"
+            local item
+            for item in "${STAGED_REL[@]}"; do
+                rm -rf -- "$GAMEDIR/$item"
+            done
+            local d
+            for d in Data Graphics Audio Movies Fonts; do
+                [ -d "$GAMEDIR/$d" ] && find "$GAMEDIR/$d" -depth -type d -empty -delete 2>/dev/null || true
+            done
+            rm -f -- "$MANIFEST" "$META_FILE" "$GAMEDIR/Game.rxproj" "$GAMEDIR/Game.rvproj" "$GAMEDIR/Game.rvproj2"
+            MSG="Repacked '$ARCHIVE_NAME' and cleaned unpacked assets. Press Enter..."
+        else
+            rm -f -- "$TMP_ARCHIVE"
+            MSG="Failed repacking '$ARCHIVE_NAME'. Press Enter..."
+        fi
+        rm -rf -- "$STAGE_DIR"
     fi
     read -r -p "$MSG"
 }
