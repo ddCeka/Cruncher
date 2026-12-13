@@ -1,12 +1,20 @@
 #!/usr/bin/env sh
 
-NATIVE_BIN="${PREFIX:-/usr}/bin/rgssdecrypter"
-EXE="${PREFIX:-/usr}/lib/rpgm/RgssDecrypter.exe"
+PREFIX_DIR="${PREFIX:-/usr}"
+EXE="$PREFIX_DIR/lib/rpgm/RgssDecrypter.exe"
+[ ! -f "$EXE" ] && [ -n "$HOME" ] && EXE="$HOME/.local/lib/rpgm/RgssDecrypter.exe"
 
-if [ -x "$NATIVE_BIN" ] && [ ! -d "$NATIVE_BIN" ]; then
-  exec "$NATIVE_BIN" "$@"
+if command -v rgssdecrypter >/dev/null 2>&1; then
+  exec rgssdecrypter "$@"
+elif [ -x "$PREFIX_DIR/bin/rgssdecrypter" ] && [ ! -d "$PREFIX_DIR/bin/rgssdecrypter" ]; then
+  exec "$PREFIX_DIR/bin/rgssdecrypter" "$@"
+elif [ -x "/usr/local/bin/rgssdecrypter" ] && [ ! -d "/usr/local/bin/rgssdecrypter" ]; then
+  exec "/usr/local/bin/rgssdecrypter" "$@"
+elif [ -n "$HOME" ] && [ -x "$HOME/.local/bin/rgssdecrypter" ] && [ ! -d "$HOME/.local/bin/rgssdecrypter" ]; then
+  exec "$HOME/.local/bin/rgssdecrypter" "$@"
 elif [ -f "$EXE" ] && command -v mono >/dev/null 2>&1; then
   exec mono "$EXE" "$@"
 else
+  echo "Error: Neither rgssdecrypter nor Mono + RgssDecrypter.exe found." >&2
   exit 1
 fi
