@@ -12,7 +12,7 @@ Based on [Cruncher by bas][Cruncher]; a Linux/Termux port tuned for mobile ARM p
 * **Guides:**
   + [**How to compress Godot games**](#how-to-compress-godot-games)
   + [**How to compress RPG Maker MZ games**](#how-to-compress-rpg-maker-mz-games)
-  + [**How to unpack RPG Maker VX Ace game resources archive**](#how-to-unpack-rpg-maker-vx-ace-game-resources-archive)
+  + [**How to compress RPG Maker VX Ace games (unpack & repack)**](#how-to-compress-rpg-maker-vx-ace-games-unpack--repack)
   + [**How to compress RPG Maker MV games with .soldata files**](#how-to-compress-rpg-maker-mv-games-with-soldata-files)
   + [**How to compress Electron games with resources packed in an .asar file**](#how-to-compress-electron-games-with-resources-packed-in-an-asar-file)
     - [**How to create a Linux version of an Electron game**](#how-to-create-a-linux-version-of-an-electron-game)
@@ -28,7 +28,8 @@ Based on [Cruncher by bas][Cruncher]; a Linux/Termux port tuned for mobile ARM p
 * `parallel` (GNU Parallel for multi-core batch processing)
 * `python3` (used by [`tools/godot-repack-helper.py`][godot-helper] for Godot `.ctex`/`.stex` and `.oggstr`/`.oggvorbisstr` re-encoding, Ren'Py WebP RIFF repair, [`rpatool`][rpatool], and [`unrpa`][unrpa])
 * `pckt` (built from [`tools/pckt`][pckt] submodule for Godot `.pck` and embedded executable extraction/repacking)
-* `mono` / `nodejs` (only required if using external helper tools such as [`MvDecryptor`][MvDecryptor], `RgssDecryptor`, or [`soldata-decryptor`][decryptor])
+* `rgssdecrypter` (built from [`tools/rgss-cli`][RgssDecryptor script] C11 tool for native `.rgssad`/`.rgss2a`/`.rgss3a` extraction and repacking without Mono)
+* `mono` / `nodejs` (only required if using legacy C# `RgssDecrypter.exe` or [`soldata-decryptor`][decryptor])
 
 **Termux Install (Prebuilt `.deb` from Releases):**
 ```bash
@@ -41,10 +42,11 @@ pkg install ./cruncher_*_all.deb
 pkg install bash coreutils ffmpeg imagemagick parallel python clang make openssl
 ```
 
-**Building Bundled C Tools (`pckt`):**
+**Building Bundled C Tools (`pckt` & `rgssdecrypter`):**
 ```bash
 git submodule update --init --recursive
 make -C tools/pckt && make -C tools/pckt install
+make -C tools/rgss-cli && make -C tools/rgss-cli install
 ```
 
 **Building Termux `.deb` Package from Source:**
@@ -62,12 +64,12 @@ Functionally, it performs the same core task as the original Windows script: it 
 * **Multi-Engine Support:** Auto-detects and supports Godot (3 & 4), Ren'Py, RPG Maker (MV, MZ, VX Ace), and generic HTML/Other games.
 * **Godot 3 & 4 Asset Compaction (`MODE=Godot`):**
   * Automatically detects `.pck` archives, `project.godot`, or single-binary executables containing embedded `GDPC` payloads.
-  * Unpacks and repacks `.pck` files and bundled executables directly from the menu via [`pckt`][pckt], preserving the exact original PCK format (`v1`–`v4`) and Godot engine version (`--copy-meta` and `--embed`).
+  * Unpacks and repacks `.pck` files and bundled executables directly from the menu (`x` / `c`) via [`pckt`][pckt], preserving the exact original PCK format (`v1`–`v4`) and Godot engine version (`--copy-meta` and `--embed`).
   * Uses [`tools/godot-repack-helper.py`][godot-helper] to unpack and re-encode compiled Godot textures (`.ctex` `GST2` and `.stex` `GDST` with embedded WebP/PNG payloads, repairing obfuscated WebP RIFF headers automatically while skipping GPU-compressed `BasisU`/`BPTC` textures) and compiled Vorbis audio streams (`.oggstr` and `.oggvorbisstr` `OggPacketSequence` containers).
   * Transcodes unimported audio to Vorbis `.ogg` (`AudioStreamOggVorbis`) and video to `.ogv` (`VideoStreamTheora`).
 * **Native RPG Maker MV & MZ Detection:** Automatically recognizes both MV (`./www/data/System.json`) and MZ (`./data/System.json`) folder layouts without manual directory restructuring.
 * **Standalone & Portable:** Runs as a standalone script (with optional symlinks like `GodotCruncher`, `RenCruncher`, `RPGMCruncher`, `AceCruncher`, or `OtherCruncher` to force a specific mode) and auto-discovers helper scripts inside `tools/`.
-* **60-Column TUI Output:** Keeps menus, banners, runtime parameters, and progress meters neatly aligned within 60 columns for narrow terminals and mobile screens.
+* **60-Column TUI & Live Spinners:** Keeps menus, banners, runtime parameters, and progress meters neatly aligned within 60 columns for narrow terminals and mobile screens, with live animated spinners during archive extraction, repacking, and directory cleanup.
 * **Safe Overwrites:** Never deletes files blindly—only overwrites the original if conversion succeeds and the new file is strictly smaller, while preserving original file permissions and timestamps.
 * **Mobile & Emulator Compatibility (Termux / JoiPlay / MaldiVes):**
   * **720p Max Dimension Cap (`-r` / `MAX_DIM`):** Downscales oversized videos and non-grid images (such as CGs, backgrounds, and parallaxes) to `720px` max without upscaling smaller files, while skipping `RPGM` sprite sheets/tilesets/faces/UI and preserving Godot `.ctex`/`.stex` dimensions.
@@ -75,10 +77,10 @@ Functionally, it performs the same core task as the original Windows script: it 
   * **Mobile-Safe Video & Audio:** Outputs 8-bit `yuv420p` VP9 video with even dimensions, `120`-frame keyframe intervals for responsive seeking, and `20` ms Opus audio frames; skips `.gif` files in `RPGM` and `Godot` modes to prevent animated WebP glitches.
 * **Fast Single-Pass Mobile VP9 (`-a`):** Uses tuned single-pass `libvpx-vp9` (`-speed 5`, `-tile-columns 2`) for 4x–6x faster video encoding on mobile ARM CPUs (with 2-pass `libvpx-vp9` as the default when `-a` is omitted).
 * **Built-in Archive & Decryption Integration:**
-  * If [`pckt`][pckt] is detected, unpacks and repacks Godot `.pck` archives and embedded executables directly from the menu.
-  * If [`rpatool`][rpatool] (`tools/rpatool/rpatool.py`) is detected, unpacks and repacks Ren'Py `.rpa` archives directly from the menu (falls back to [`unrpa`][unrpa] for extraction-only if `rpatool` is unavailable).
-  * If [`MvDecryptor`][MvDecryptor] is detected, decrypts RPG Maker MV/MZ assets (`.rpgmvp`/`.png_`, `.rpgmvo`/`.ogg_`, `.rpgmvm`/`.m4a_`) directly from the menu using low-memory chunked streaming, case-insensitive path resolution, and automatic PNG header key detection.
-  * If [`RgssDecryptor`][RgssDecryptor script] is detected, unpacks RPGM VX Ace `Game.rgss3a` archives directly from the menu.
+  * If [`pckt`][pckt] is detected, unpacks (`x`) and repacks (`c`) Godot `.pck` archives and embedded executables directly from the menu.
+  * If [`rpatool`][rpatool] (`tools/rpatool/rpatool.py`) is detected, unpacks (`x`) and repacks (`c`) Ren'Py `.rpa` archives directly from the menu (falls back to [`unrpa`][unrpa] for extraction-only if `rpatool` is unavailable).
+  * If [`MvDecryptor`][MvDecryptor] is detected, decrypts RPG Maker MV/MZ assets (`.rpgmvp`/`.png_`, `.rpgmvo`/`.ogg_`, `.rpgmvm`/`.m4a_`) directly from the menu (`d` / `D`) using low-memory chunked streaming, case-insensitive path resolution, and automatic PNG header key detection.
+  * If [`RgssDecryptor`][RgssDecryptor script] is detected, unpacks (`x`) and repacks (`c`) RPG Maker XP/VX/VX Ace `.rgssad`/`.rgss2a`/`.rgss3a` archives directly from the menu using instant same-filesystem staging (`O(1)` rename) that isolates game assets from `Game.exe` and `System/`. Automatically falls back to extract-only mode (`x`) when using the legacy C# `RgssDecrypter.exe` under Mono.
 * **See Also:** [Alternative tool RPGM MV/MZ][Alternative tool Rpgm MV MZ], [Alternative tool RPGM VX Ace][Alternative tool Rpgm VX Ace], and [Alternative tool Ren'Py][Alternative tool RenPy].
 
 > [!NOTE]
@@ -114,7 +116,7 @@ You can pass configuration either as **CLI flags** (`./cruncher -m RPGM -a -q 80
 | `-t THRD` | `THREADS` | `0` (`1` w/ `-v`) | Number of `ffmpeg` encoding threads (`0` = autodetect optimal; defaults to `1` when `-v` is active). |
 | `-l LOG` | `LOGLEVEL` | `warning -stats` | Custom `ffmpeg` log flags (prepended with `-hide_banner -loglevel`). Pass `-` to disable custom log flags. |
 | `-p` | `PRETEND` | `false` | Dry-run mode: scans and counts matching media files without modifying anything. |
-| `-e` | `ERRORSONLY` | `false` | Quiet mode: prints errors only (`fatal -nostats`) and suppresses verbose helper output. |
+| `-e` | `ERRORSONLY` | `false` | Quiet mode: prints errors only (`fatal -nostats`) and displays animated spinners during archive unpack/repack operations. |
 | `-a` | `ACCEL` | `false` | Enable fast single-pass mobile VP9 video encoding (`-speed 5`). When `false`, uses higher-compression 2-pass VP9 (`-speed 3`). |
 | `-v` | `VPARALLEL` | `false` | Force parallel CPU video encoding across multiple files simultaneously (requires GNU `parallel`). |
 | `-1` | `PARALLEL_` | *(auto)* | Disable GNU Parallel (`-`), or set `PARALLEL_` env var to a custom `parallel` binary path. |
@@ -127,11 +129,11 @@ You can pass configuration either as **CLI flags** (`./cruncher -m RPGM -a -q 80
 | — | `RPATOOL` | *(auto)* | Path to [`rpatool`][rpatool] (`tools/rpatool/rpatool.py`) for `.rpa` archive operations. |
 | — | `UNRPA` | *(auto)* | Path to [`unrpa`][unrpa] (`tools/unrpa/unrpa`) as a fallback for `.rpa` archive extraction when `RPATOOL` is missing. |
 | — | `MVDECRYPTOR` | *(auto)* | Path to [`MvDecryptor`][MvDecryptor] for RPGM MV/MZ asset decryption. |
-| — | `RGSSDECRYPTOR` | *(auto)* | Path to [`RgssDecryptor`][RgssDecryptor script] for RPGM VX Ace archive extraction. |
+| — | `RGSSDECRYPTOR` | *(auto)* | Path to [`RgssDecryptor`][RgssDecryptor script] (or binary) for RPGM XP/VX/VX Ace archive extraction and repacking. |
 
 ### Usage (tl;dr)
 
-1. Install via the prebuilt Termux `.deb` release (`pkg install ./cruncher_*_all.deb`), or install required packages manually (`bash`, `ffmpeg`, `imagemagick`, plus `parallel`, `python3`, and [`pckt`][pckt]) and copy `cruncher` to `/usr/bin/` (or `$PREFIX/bin/` on Termux) with `chmod +x`.
+1. Install via the prebuilt Termux `.deb` release (`pkg install ./cruncher_*_all.deb`), or install required packages manually (`bash`, `ffmpeg`, `imagemagick`, plus `parallel`, `python3`, [`pckt`][pckt], and [`rgssdecrypter`][RgssDecryptor script]) and copy `cruncher` to `/usr/bin/` (or `$PREFIX/bin/` on Termux) with `chmod +x`.
 2. Navigate to your game directory and run:
    ```bash
    cruncher
@@ -149,7 +151,7 @@ Cruncher supports both **Godot 3** (`.stex` / `.oggstr`, PCK v1) and **Godot 4**
 
 1. Build and install [`pckt`][pckt] from `tools/pckt` (`make -C tools/pckt && make -C tools/pckt install`) and ensure `python3` is installed so [`tools/godot-repack-helper.py`][godot-helper] is available.
 2. Navigate to the Godot game folder and run `cruncher` (automatically detects `Godot` mode via `*.pck`, `project.godot`, or an embedded `GDPC` executable).
-3. Select **`x`** (**Extract `*.pck` / embedded exe**) from the menu.
+3. Select **`x`** (**Unpack `*.pck` / embedded exe**) from the menu.
    * Cruncher unpacks the archive into `<game>.pck~/` and keeps a `.bak` copy of the original `.pck` or executable as a metadata reference.
 4. Select **`5`** (**All Media**) to compact `.ctex`/`.stex` textures, `.oggstr`/`.oggvorbisstr` audio streams, and any unimported media inside the extracted folder.
 5. Select **`c`** (**Repack `*.pck/`**) from the menu.
@@ -169,30 +171,34 @@ Cruncher and [`MvDecryptor`][MvDecryptor] natively support RPG Maker MZ's root d
 
 *(Note: If you encounter an older tool or plugin that strictly expects a `www/` layout, you can still pass `-d .` or temporarily organize assets under `www/`.)*
 
-## How to unpack RPG Maker VX Ace game resources archive
+## How to compress RPG Maker VX Ace games (unpack & repack)
 
-If `RgssDecryptor` is in your `$PATH`, you can select **`r`** directly inside `AceCruncher` (runs `RgssDecryptor --proj Game.rgss3a` and removes the archive upon success).
+Cruncher supports full **unpack -> compress -> repack** workflows for `.rgssad`, `.rgss2a`, and `.rgss3a` archives when the native C11 [`rgssdecrypter`][RgssDecryptor script] binary is installed (auto-detected via `rgssdecrypter` or the `rgssdecryptor` shim in `$PATH`):
 
-To run manually via terminal in the game folder:
+1. Navigate to the RPG Maker XP/VX/VX Ace game folder and run `cruncher` (automatically detects `Ace` mode via `Game.ini` and `System/RGSS*.dll`).
+2. Select **`x`** (**Extract `*.rgss*`**) from the menu (legacy shortcut `r` also still works).
+   * Cruncher records the original archive filename (`.rgss_archive_name`) and top-level asset folders (`.rgss_manifest`), extracts the archive with `-p` (creating `Game.rxproj`/`rvproj`/`rvproj2`), and removes the original archive.
+3. Select **`5`** (**All Media**) to compress images (JPEG/PNG) and videos (OGV) across the extracted folders.
+4. *(Optional — requires native C11 `rgssdecrypter`)* Select **`c`** (**Repack `*.rgss*`**) from the menu.
+   * Cruncher moves only the extracted asset folders (`Data`, `Graphics`, `Audio`, etc.) into a same-filesystem staging directory (`O(1)` rename, leaving `Game.exe`, `Game.ini`, and `System/` untouched), repacks them back into the original archive name (`Game.rgss3a` / `Game.rgss2a` / `Game.rgssad`), and cleans up the loose extracted files and temporary project markers.
+
+To run `rgssdecrypter` manually via terminal in the game folder:
 ```bash
-RgssDecryptor --proj Game.rgss3a
+rgssdecrypter -p Game.rgss3a                  # Unpack and generate Game.rvproj2
+rgssdecrypter --pack ./GameFolder Game.rgss3a # Repack directory into Game.rgss3a
 ```
-*(Note: `--proj` / `-p` generates the necessary placeholder file so the engine loads unpacked folders instead of looking for `Game.rgss3a`.)*
 
-### Setup using Mono
+### Legacy Setup using Mono (Extract-Only)
 
-1. Download [the modified Mono executable][RgssDecryptor] into a folder (e.g., `/usr/lib/rpgm/RgssDecrypter.exe`).  
+If you use the legacy C# `RgssDecrypter.exe` under Mono instead of the native C11 `rgssdecrypter` binary, Cruncher automatically detects that `--pack` is unsupported and hides menu option `c`:
+
+1. Download [the modified Mono executable][RgssDecryptor] into `~/.local/lib/rpgm/RgssDecrypter.exe`.  
    *(The modified binary fixes backslash path separators when running under Mono on Linux.)*
-2. Create an executable wrapper script in your `$PATH` (e.g., `/usr/bin/RgssDecrypter`) with `chmod +x`:
-   ```sh
-   #!/bin/bash
-   mono "/usr/lib/rpgm/RgssDecrypter.exe" "$@"
-   ```
-   *(A ready-to-use wrapper script is included in the `tools/` directory.)*
+2. Use the `tools/rgssdecryptor` wrapper script in your `$PATH` (prefers native `rgssdecrypter` if installed, falling back to `mono ~/.local/lib/rpgm/RgssDecrypter.exe`).
 
-[How the executable was made][RgssDecryptor build]
+[How the C# executable was made][RgssDecryptor build]
 
-### Setup using Wine (with unmodified executable)
+### Setup using Wine (with unmodified C# executable)
 
 1. Download and unpack [RgssDecryptor][RgssDecryptor windows] into a folder.
 2. Set up a Wineprefix with `.NET` installed (e.g., using [Q4Wine][q4wine] and [Winetricks][winetricks] to install `dotnet45`).
@@ -205,7 +211,7 @@ RgssDecryptor --proj Game.rgss3a
    ```
 4. Mark it executable (`chmod +x`) and symlink it into `$PATH`:
    ```bash
-   sudo ln -s "$PWD/RgssDecrypter.sh" /usr/bin/RgssDecryptor
+   sudo ln -s "$PWD/RgssDecrypter.sh" /usr/bin/rgssdecryptor
    ```
 
 ## How to compress RPG Maker MV games with .soldata files
@@ -255,7 +261,7 @@ Otherwise:
 [rpatool]: tools/rpatool
 [unrpa]: tools/unrpa
 [MvDecryptor]: tools/mvdecryptor
-[RgssDecryptor script]: tools/rgssdecryptor
+[RgssDecryptor script]: tools/rgss-cli
 [WebP method]: https://manpages.debian.org/testing/webp/cwebp.1.en.html#m
 [RgssDecryptor]: tools/RgssDecrypter.exe
 [RgssDecryptor build]: tools/RgssDecrypter.md
