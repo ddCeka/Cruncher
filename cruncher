@@ -525,21 +525,33 @@ function rpa {
     for FILE in "${FILES[@]}"; do
         [ -e "$FILE" ] || continue
         [[ "$1" = unpack && ! -d "$FILE" ]] || [[ "$1" = repack && -d "$FILE" ]] || continue
-        printf "  %s\n" "$(fit60-path "$FILE" 58)"
-        (( COUNTER++ ))
+        local LABEL
+        LABEL="$(fit60-path "$FILE" 40)"
         if [ "$1" = unpack ]; then
+            rm -rf -- "$FILE~"
             if [ -n "$RPATOOL" ]; then
-                "$RPATOOL" -xo "$FILE~/" "$FILE" || { popd >/dev/null; exit 1; }
+                run-with-spinner "Extracting $LABEL..." "$RPATOOL" -xo "$FILE~/" "$FILE" || { popd >/dev/null; exit 1; }
             else
-                "$UNRPA" -m -p "$FILE~/" "$FILE" || { popd >/dev/null; exit 1; }
+                run-with-spinner "Extracting $LABEL..." "$UNRPA" -m -p "$FILE~/" "$FILE" || { popd >/dev/null; exit 1; }
             fi
         else
+            rm -f -- "$FILE~"
             pushd "$FILE" >/dev/null || { popd >/dev/null; return; }
-            "$RPATOOL" -c "../$(basename "$FILE")~" ./* || { popd >/dev/null; popd >/dev/null; exit 1; }
+            run-with-spinner "Repacking $LABEL..." "$RPATOOL" -c "../$(basename "$FILE")~" ./* || { popd >/dev/null; popd >/dev/null; exit 1; }
             popd >/dev/null || exit 1
         fi
-        rm -r "$FILE"
-        mv "$FILE"{~,}
+        if [ ! -e "$FILE~" ]; then
+            echo "! Error: Expected output '$FILE~' was not created." >&2
+            popd >/dev/null
+            exit 1
+        fi
+        if [ -d "$FILE" ]; then
+            run-with-spinner "Cleaning up unpacked $LABEL..." rm -rf -- "$FILE"
+        else
+            rm -f -- "$FILE"
+        fi
+        mv -- "$FILE"{~,}
+        (( COUNTER++ ))
     done
     popd >/dev/null || return
     read -r -p "${1^}ed $COUNTER archives. Press Enter..."
@@ -565,13 +577,14 @@ function godot-pck {
                 printf "  %s\n" "$(fit60-path "SKIP (already unpacked): $OUT_DIR" 58)"
                 continue
             fi
-            printf "  %s\n" "$(fit60-path "Unpacking: $FILE -> $OUT_DIR/" 58)"
-            if "$PCKT" unpack "$FILE" "$OUT_DIR"; then
+            local LABEL
+            LABEL="$(fit60-path "$FILE" 40)"
+            if run-with-spinner "Unpacking $LABEL..." "$PCKT" unpack "$FILE" "$OUT_DIR"; then
                 cp -p -- "$FILE" "$FILE.bak"
                 (( COUNTER++ ))
             else
                 echo "! Error: Failed unpacking $FILE" >&2
-                rm -rf "$OUT_DIR"
+                rm -rf -- "$OUT_DIR"
             fi
         done
     else
@@ -594,10 +607,11 @@ function godot-pck {
             fi
 
             local TMP_OUT="$ORIG.tmp"
-            printf "  %s\n" "$(fit60-path "Repacking: $DIR/ -> $ORIG" 58)"
-            if "$PCKT" pack "$DIR" "$TMP_OUT" "${PACK_ARGS[@]}"; then
+            local LABEL
+            LABEL="$(fit60-path "$ORIG" 40)"
+            if run-with-spinner "Repacking $LABEL..." "$PCKT" pack "$DIR" "$TMP_OUT" "${PACK_ARGS[@]}"; then
                 mv -f -- "$TMP_OUT" "$ORIG"
-                rm -rf -- "$DIR" "$ORIG.bak"
+                run-with-spinner "Cleaning up $LABEL..." rm -rf -- "$DIR" "$ORIG.bak"
                 (( COUNTER++ ))
             else
                 echo "! Error: Failed repacking $DIR" >&2
